@@ -5,7 +5,7 @@ Legal Merits 25%, Evidence 15%, Recovery/Defendant 15%, Claim Economics 15%,
 Duration 10%, Cost Risk 10%, Procedural Risk 5%, Regulatory/Conflict 5%
 """
 
-WEIGHTS = {
+DEFAULT_WEIGHTS = {
     "legal_merits": 0.25,
     "evidence": 0.15,
     "recovery_defendant": 0.15,
@@ -15,6 +15,33 @@ WEIGHTS = {
     "procedural_risk": 0.05,
     "regulatory_risk": 0.05,
 }
+
+# Weights in use. The law firm can replace them with AHP weights; see set_weights().
+WEIGHTS = dict(DEFAULT_WEIGHTS)
+
+
+def set_weights(weights=None):
+    """Use other factor weights (None = the default weights). They are scaled to add up to 1."""
+    weights = weights or DEFAULT_WEIGHTS
+    if set(weights) != set(DEFAULT_WEIGHTS) or min(weights.values()) < 0:
+        raise ValueError("weights must cover the eight factors and cannot be negative")
+    total = sum(weights.values())
+    WEIGHTS.update({k: float(weights[k]) / total for k in DEFAULT_WEIGHTS})
+
+
+FACTOR_LABELS = {
+    "legal_merits": "Legal merits",
+    "evidence": "Evidence quality",
+    "recovery_defendant": "Defendant solvency / recovery prospects",
+    "claim_economics": "Claim economics",
+    "duration": "Estimated duration",
+    "cost_risk": "Cost risk",
+    "procedural_risk": "Procedural risk",
+    "regulatory_risk": "Regulatory / conflict risk",
+}
+
+INPUT_FIELDS = ["legal_merits", "evidence_strength", "defendant_solvency", "probability_of_recovery",
+                "estimated_duration", "claim_economics", "cost_risk", "procedural_risk", "regulatory_risk"]
 
 TEXT_TO_SCORE = {
     "Weak": 3, "Low": 3,
@@ -90,6 +117,11 @@ def calculate_lfrs(
     }
 
 
+def score_claim(claim):
+    """LFRS result for a saved claim or any dict that holds the nine inputs."""
+    return calculate_lfrs(**{k: claim[k] for k in INPUT_FIELDS})
+
+
 def classify_lfrs(score: float) -> str:
     if score >= 80:
         return "Low Risk / High Suitability"
@@ -105,19 +137,8 @@ def generate_explanation(factor_scores: dict):
     positive_factors = []
     negative_factors = []
 
-    labels = {
-        "legal_merits": "Legal merits",
-        "evidence": "Evidence quality",
-        "recovery_defendant": "Defendant solvency / recovery prospects",
-        "claim_economics": "Claim economics",
-        "duration": "Estimated duration",
-        "cost_risk": "Cost risk",
-        "procedural_risk": "Procedural risk",
-        "regulatory_risk": "Regulatory / conflict risk",
-    }
-
     for factor, score in factor_scores.items():
-        label = labels[factor]
+        label = FACTOR_LABELS[factor]
         if score >= 7:
             positive_factors.append(f"{label} (score: {score}/10)")
         elif score <= 4:

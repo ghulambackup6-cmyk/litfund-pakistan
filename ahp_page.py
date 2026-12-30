@@ -7,7 +7,10 @@ import plotly.graph_objects as go
 import streamlit as st
 
 import ahp
+import database as db
 import theme
+import ui
+import workflow
 
 LABELS = {
     "legal_merits": "Legal merits",
@@ -41,14 +44,12 @@ def _fmt(v):
     return f"Left {v + 1}x" if v > 0 else f"Right {-v + 1}x"
 
 
-def render(current_weights):
+def render(user, current_weights):
     keys = list(current_weights.keys())
     n = len(keys)
     pairs = ahp.all_pairs(n)
 
-    if "ahp_experts" not in st.session_state:
-        st.session_state.ahp_experts = {}
-    experts = st.session_state.ahp_experts
+    experts = db.get_ahp_experts()
 
     theme.banner("AHP Weights", "Derive the LFRS factor weights from expert judgement instead of assumption",
                  quote=False)
@@ -77,6 +78,8 @@ def render(current_weights):
                     ratios = {p: ahp.slider_to_ratio(v) for p, v in vals.items()}
                     A = ahp.build_matrix(n, ratios)
                     experts[name.strip()] = A.tolist()
+                    db.save_ahp_expert(name.strip(), A.tolist())
+                    db.audit(user, "AHP expert saved", detail=name.strip())
                     _, _, cr = ahp.consistency(A)
                     if cr > 0.10:
                         st.warning(f"Saved, but consistency ratio is {cr:.3f} (above 0.10). "
@@ -97,12 +100,13 @@ def render(current_weights):
                 st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
                 rm = st.selectbox("Remove an expert", ["(none)"] + list(experts.keys()))
                 if rm != "(none)" and st.button("Remove"):
-                    experts.pop(rm, None)
+                    db.delete_ahp_expert(rm)
+                    db.audit(user, "AHP expert removed", detail=rm)
                     st.rerun()
 
         with st.container(border=True):
             theme.panel_title("Save or load expert data")
-            st.caption("The page keeps experts only while the app is open. Download the file to keep them.")
+            st.caption("Experts are saved in the database. The file is a backup, or a way to move them to another copy.")
             if experts:
                 st.download_button("Download experts (JSON)",
                                    json.dumps({"factors": keys, "experts": experts}, indent=2),
@@ -114,7 +118,12 @@ def render(current_weights):
                     if data.get("factors") != keys:
                         st.error("This file uses different factors from the current model.")
                     else:
-                        experts.update(data["experts"])
+                        for nm, M in data["experts"].items():
+                            A = np.array(M, dtype=float)
+                            if A.shape != (n, n) or not np.allclose(A * A.T, 1, atol=0.01) or (A <= 0).any():
+                                raise ValueError(f"the answers of {nm} are not a valid AHP matrix")
+                        for nm, M in data["experts"].items():
+                            db.save_ahp_expert(str(nm), M)
                         st.success(f"Loaded {len(data['experts'])} expert(s).")
                         st.rerun()
                 except Exception as e:
@@ -151,7 +160,7 @@ def render(current_weights):
             with st.container(border=True):
                 theme.panel_title("AHP weights vs current weights")
                 f = go.Figure()
-                f.add_trace(go.Bar(x=df["Factor"], y=df["Current weight"], name="Current (assumed)",
+                f.add_trace(go.Bar(x=df["Factor"], y=df["Current weight"], name="Current",
                                    marker_color="#94A3B8"))
                 f.add_trace(go.Bar(x=df["Factor"], y=df["AHP weight"], name="AHP (expert-derived)",
                                    marker_color=theme.CYAN))
@@ -163,13 +172,19 @@ def render(current_weights):
                 st.dataframe(show, hide_index=True, use_container_width=True)
 
             with st.container(border=True):
-                theme.panel_title("How to use these weights")
-                st.write("The app does not change your scoring automatically. When you are happy with the "
-                         "result, open `risk_engine.py` and replace the `WEIGHTS` dictionary with this one:")
-                code = "WEIGHTS = {\n" + "\n".join(
-                    f'    "{k}": {round(float(x), 3)},' for k, x in zip(keys, w)) + "\n}"
-                st.code(code, language="python")
-                st.caption("Rounded weights may not add to exactly 1.000; adjust the last digit if needed.")
+                theme.panel_title("Use these weights")
+                st.write("Applying the weights changes the LFRS of every claim. You can go back at any time.")
+                c1, c2 = st.columns(2)
+                if c1.button("Apply AHP weights to the LFRS", disabled=cr > 0.10):
+                    workflow.apply_weights(user, {k: float(x) for k, x in zip(keys, w)})
+                    ui.flash("The AHP weights are in use and every claim was scored again.")
+                    st.rerun()
+                if c2.button("Restore the default weights"):
+                    workflow.apply_weights(user, None)
+                    ui.flash("The default weights are in use again.")
+                    st.rerun()
+                if cr > 0.10:
+                    st.caption("The answers are not consistent enough (CR above 0.10), so they cannot be applied.")
                 st.download_button("Download weights (CSV)", df.to_csv(index=False),
                                    file_name="ahp_weights.csv", mime="text/csv")
             if len(experts) < 5:

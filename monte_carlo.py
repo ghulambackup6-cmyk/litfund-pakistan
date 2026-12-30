@@ -10,6 +10,8 @@ Model (all assumptions are simplifying and stated in the app):
 - Waterfall: the funder first gets its spend back (capped by what was recovered), then a
   fixed share of whatever is left.
 """
+from statistics import NormalDist
+
 import numpy as np
 
 SOLVENCY_RECOVERY_MEAN = {"Low": 0.50, "Medium": 0.70, "High": 0.90}
@@ -23,8 +25,10 @@ def _lognormal_mean_one(rng, sigma, size):
 
 
 def run_simulation(claim_value, funding_required, win_probability, duration_months,
-                   solvency="Medium", funder_share=0.30, n=10_000, seed=42):
+                   solvency="Medium", funder_share=0.30, n=10_000, seed=42, win=None):
     """Return a dict with the simulated arrays and summary statistics.
+
+    win: optional array of n won/lost results decided outside (used for correlated portfolios).
 
     win_probability and funder_share are fractions (0 to 1).
     A fixed seed makes the result reproducible: same inputs, same output.
@@ -36,7 +40,8 @@ def run_simulation(claim_value, funding_required, win_probability, duration_mont
     share = min(max(float(funder_share), 0.0), 1.0)
 
     mean_rec = SOLVENCY_RECOVERY_MEAN.get(str(solvency), 0.70)
-    win = rng.random(n) < p
+    drawn = rng.random(n) < p          # always drawn, so the other random numbers stay the same
+    win = drawn if win is None else np.asarray(win, dtype=bool)
     rec_fraction = rng.beta(mean_rec * BETA_CONCENTRATION,
                             (1 - mean_rec) * BETA_CONCENTRATION, n)
     recovery = np.where(win, claim_value * rec_fraction, 0.0)
@@ -71,6 +76,35 @@ def run_simulation(claim_value, funding_required, win_probability, duration_mont
     }
     return {"net": net, "roi": roi, "duration": duration, "recovery": recovery,
             "summary": summary}
+
+
+def simulate_portfolio(rows, funder_share=0.30, n=4000, seed=42, correlation=0.0):
+    """Simulate several claims together and add up the funder's net result.
+
+    rows: (claim_value, funding, win_probability, duration_months, solvency) per claim.
+    correlation: 0 = the claims are independent. Above 0 they share a common risk (same court, sector or
+    economy) through a one-factor Gaussian model, so bad results tend to arrive together.
+    """
+    rng = np.random.default_rng(seed + 100_003)
+    common = rng.standard_normal(n)
+    total, funding, each = np.zeros(n), 0.0, []
+    for i, (value, fund, p, duration, solvency) in enumerate(rows):
+        win = None
+        if correlation > 0:
+            z = np.sqrt(correlation) * common + np.sqrt(1 - correlation) * rng.standard_normal(n)
+            win = z < NormalDist().inv_cdf(min(max(p, 1e-6), 1 - 1e-6))
+        net = run_simulation(value, fund, p, duration, solvency, funder_share, n=n, seed=seed + i, win=win)["net"]
+        total += net
+        each.append(net)
+        funding += fund
+    var95 = float(np.percentile(total, 5))
+    tail = total[total <= var95]
+    return {
+        "net": total, "each": each, "funding": funding,
+        "mean": float(total.mean()), "std": float(total.std()), "prob_loss": float((total < 0).mean()),
+        "var95": var95, "cvar95": float(tail.mean()) if tail.size else var95,
+        "roi": float(total.mean() / funding) if funding else 0.0,
+    }
 
 
 def sweep_win_probability(claim_value, funding_required, duration_months, solvency,

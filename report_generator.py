@@ -7,19 +7,14 @@ The report is a decision-support document, not legal or investment advice.
 from datetime import datetime
 from fpdf import FPDF
 
-import risk_engine as risk
+import access
+import config as cfg
+import database as db
+import document_analyzer as da
 import financial_model as fm
+import risk_engine as risk
 
-FACTOR_LABELS = {
-    "legal_merits": "Legal merits",
-    "evidence": "Evidence quality",
-    "recovery_defendant": "Defendant solvency / recovery",
-    "claim_economics": "Claim economics",
-    "duration": "Estimated duration",
-    "cost_risk": "Cost risk",
-    "procedural_risk": "Procedural risk",
-    "regulatory_risk": "Regulatory / conflict risk",
-}
+FACTOR_LABELS = risk.FACTOR_LABELS
 
 
 def _clean(text) -> str:
@@ -56,27 +51,12 @@ def _line(pdf, label, value):
 
 
 def generate_claim_report(claim: dict) -> bytes:
-    result = risk.calculate_lfrs(
-        legal_merits=claim["legal_merits"],
-        evidence_strength=claim["evidence_strength"],
-        defendant_solvency=claim["defendant_solvency"],
-        probability_of_recovery=claim["probability_of_recovery"],
-        estimated_duration=claim["estimated_duration"],
-        claim_economics=claim["claim_economics"],
-        cost_risk=claim["cost_risk"],
-        procedural_risk=claim["procedural_risk"],
-        regulatory_risk=claim["regulatory_risk"],
-    )
-
-    scenarios = fm.scenario_analysis(claim["claim_value"], claim["funding_required"])
-    expected_recovery = fm.calculate_expected_recovery(
-        claim["claim_value"], claim["probability_of_recovery"]
-    )
-    costs = fm.estimate_costs(claim["claim_value"], claim["funding_required"])
-    net_recovery = fm.calculate_expected_net_recovery(expected_recovery, costs)
-    suitability = fm.calculate_funding_suitability(
-        claim["claim_value"], claim["funding_required"], net_recovery, result["lfrs_score"]
-    )
+    result = risk.score_claim(claim)
+    money = fm.assess_claim(claim)
+    scenarios = money["scenarios"]
+    expected_recovery, costs = money["expected_recovery"], money["costs"]
+    net_recovery, suitability = money["expected_net_recovery"], money["suitability"]
+    ratings = db.get_ratings(claim["claim_id"])
 
     pdf = ReportPDF()
     pdf.add_page()
@@ -87,8 +67,11 @@ def generate_claim_report(claim: dict) -> bytes:
     _line(pdf, "Status:", claim["status"])
 
     _section(pdf, "1. Claim Summary")
+    if claim.get("redacted"):
+        pdf.cell(0, 7, "Names are hidden in this investor version.", new_x="LMARGIN", new_y="NEXT")
     _line(pdf, "Claimant:", claim["claimant_name"])
     _line(pdf, "Defendant:", claim["defendant_name"])
+    _line(pdf, "Claimant's KYC:", access.kyc_public_view(claim)["status"])
     _line(pdf, "Claim type:", claim["claim_type"])
     _line(pdf, "Claim value:", f"PKR {claim['claim_value']:,.0f}")
     _line(pdf, "Funding required:", f"PKR {claim['funding_required']:,.0f}")
@@ -126,7 +109,26 @@ def generate_claim_report(claim: dict) -> bytes:
     for item in negatives:
         pdf.multi_cell(0, 6, _clean("- " + item), new_x="LMARGIN", new_y="NEXT")
 
-    _section(pdf, "4. Financial Assessment")
+    _section(pdf, f"4. Expert Legal Assessment by {cfg.FIRM_NAME}")
+    firm = ratings.get("firm")
+    if firm is None:
+        _line(pdf, "Status:", "Pending. The score above uses the claimant's own values.")
+    else:
+        _line(pdf, "Rated by:", firm["rated_by"])
+        _line(pdf, "LFRS by the law firm:", f"{firm['lfrs_score']} / 100")
+        for source, name in (("ai", "AI analysis"), ("seeker", "Claimant's values")):
+            if source in ratings:
+                match = da.compare_ratings(ratings[source]["factors"], firm["factors"])[1]
+                _line(pdf, f"Match with {name}:", f"{match:.0f}%")
+        if firm["public_note"]:
+            pdf.multi_cell(0, 6, _clean("Note: " + firm["public_note"]), new_x="LMARGIN", new_y="NEXT")
+        if firm["is_demo"]:
+            pdf.multi_cell(0, 6, _clean(f"Sample data for demonstration. Not a real opinion of {cfg.FIRM_NAME}."),
+                           new_x="LMARGIN", new_y="NEXT")
+    if "ai" in ratings:
+        pdf.multi_cell(0, 6, _clean(cfg.AI_NOTICE), new_x="LMARGIN", new_y="NEXT")
+
+    _section(pdf, "5. Financial Assessment")
     _line(pdf, "Stated recovery probability:", f"{claim['probability_of_recovery']}%")
     _line(pdf, "Expected recovery:", f"PKR {expected_recovery:,.0f}")
     _line(pdf, "Estimated costs:", f"PKR {costs:,.0f}")
@@ -135,18 +137,20 @@ def generate_claim_report(claim: dict) -> bytes:
 
     pdf.ln(2)
     pdf.set_font("Helvetica", "B", 9)
-    pdf.cell(40, 7, "Scenario", border=1)
-    pdf.cell(30, 7, "Probability", border=1)
-    pdf.cell(60, 7, "Expected recovery (PKR)", border=1)
-    pdf.cell(60, 7, "Expected net recovery (PKR)", border=1, new_x="LMARGIN", new_y="NEXT")
+    pdf.cell(30, 7, "Scenario", border=1)
+    pdf.cell(25, 7, "Probability", border=1)
+    pdf.cell(25, 7, "Duration", border=1)
+    pdf.cell(50, 7, "Expected recovery (PKR)", border=1)
+    pdf.cell(55, 7, "Expected net recovery (PKR)", border=1, new_x="LMARGIN", new_y="NEXT")
     pdf.set_font("Helvetica", "", 9)
     for name, s in scenarios.items():
-        pdf.cell(40, 7, name, border=1)
-        pdf.cell(30, 7, f"{s['probability_of_recovery']}%", border=1)
-        pdf.cell(60, 7, f"{s['expected_recovery']:,.0f}", border=1)
-        pdf.cell(60, 7, f"{s['expected_net_recovery']:,.0f}", border=1, new_x="LMARGIN", new_y="NEXT")
+        pdf.cell(30, 7, name, border=1)
+        pdf.cell(25, 7, f"{s['probability_of_recovery']:.0f}%", border=1)
+        pdf.cell(25, 7, f"{s['duration_months']} months", border=1)
+        pdf.cell(50, 7, f"{s['expected_recovery']:,.0f}", border=1)
+        pdf.cell(55, 7, f"{s['expected_net_recovery']:,.0f}", border=1, new_x="LMARGIN", new_y="NEXT")
 
-    _section(pdf, "5. Important Notice")
+    _section(pdf, "6. Important Notice")
     pdf.set_font("Helvetica", "I", 9)
     pdf.multi_cell(
         0, 5,

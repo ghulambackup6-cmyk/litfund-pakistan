@@ -31,31 +31,72 @@ def estimate_costs(claim_value: float, funding_required: float) -> float:
     return round(funding_required * 0.15, 2)  # assumes 15% overhead on funding
 
 
-def scenario_analysis(claim_value: float, funding_required: float):
+def scenario_analysis(claim_value: float, funding_required: float, probability: float = 50,
+                      duration_months: float = 24, funder_share: float = 0.30):
     """
-    Generates Optimistic, Base, and Pessimistic recovery scenarios,
-    matching the report's Section 3.19 Scenario Analysis.
+    Optimistic, Base and Pessimistic scenarios (Section 3.19), built around the claim's own
+    recovery probability and duration:
+      Optimistic  - the gap to certainty shrinks by 60%, 0.7 x duration
+      Base        - the claim's own probability and duration
+      Pessimistic - half the probability, 1.5 x duration
+    For a 50% claim this gives 80 / 50 / 25%.
     """
+    probability = min(max(float(probability), 0.0), 100.0)
     scenarios = {
-        "Optimistic": {"probability": 80, "duration_multiplier": 0.7},
-        "Base": {"probability": 50, "duration_multiplier": 1.0},
-        "Pessimistic": {"probability": 25, "duration_multiplier": 1.5},
+        "Optimistic": (probability + (100 - probability) * 0.6, 0.7),
+        "Base": (probability, 1.0),
+        "Pessimistic": (probability * 0.5, 1.5),
     }
 
     results = {}
     costs = estimate_costs(claim_value, funding_required)
 
-    for name, params in scenarios.items():
-        er = calculate_expected_recovery(claim_value, params["probability"])
-        enr = calculate_expected_net_recovery(er, costs)
+    for name, (pr, duration_multiplier) in scenarios.items():
+        er = calculate_expected_recovery(claim_value, pr)
+        split = waterfall(er, funding_required, funder_share)
         results[name] = {
-            "probability_of_recovery": params["probability"],
+            "probability_of_recovery": round(pr, 1),
+            "duration_months": round(duration_months * duration_multiplier),
             "expected_recovery": er,
-            "expected_net_recovery": enr,
             "costs": costs,
+            "expected_net_recovery": calculate_expected_net_recovery(er, costs),
+            "funder_receives": split["funder"],
+            "claimant_receives": split["claimant"],
         }
 
     return results
+
+
+def waterfall(recovery: float, funding: float, funder_share: float = 0.30):
+    """
+    Payment order used on every page, and the same as in the Monte Carlo model: the funder's capital
+    is repaid first, then the funder takes its share (a fraction) of what is left.
+    """
+    capital = min(recovery, funding)
+    profit = funder_share * max(recovery - funding, 0.0)
+    return {
+        "capital_repaid": round(capital, 2),
+        "funder_profit": round(profit, 2),
+        "funder": round(capital + profit, 2),
+        "claimant": round(recovery - capital - profit, 2),
+        "funder_net": round(capital + profit - funding, 2),
+    }
+
+
+def assess_claim(claim, funder_share: float = 0.30):
+    """All funding figures for one claim, so every page and the PDF show the same numbers."""
+    scenarios = scenario_analysis(claim["claim_value"], claim["funding_required"],
+                                  claim["probability_of_recovery"], claim["estimated_duration"], funder_share)
+    base = scenarios["Base"]
+    return {
+        "scenarios": scenarios,
+        "expected_recovery": base["expected_recovery"],
+        "costs": base["costs"],
+        "expected_net_recovery": base["expected_net_recovery"],
+        "suitability": calculate_funding_suitability(
+            claim["claim_value"], claim["funding_required"], base["expected_net_recovery"],
+            claim["lfrs_score"] or 0),
+    }
 
 
 def calculate_funding_suitability(

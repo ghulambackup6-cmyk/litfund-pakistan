@@ -7,6 +7,15 @@ WEIGHTS = {
 }
 
 
+LABELS = {
+    "risk_fit": "Risk level",
+    "size_fit": "Investment size",
+    "duration_fit": "Time period",
+    "claim_fit": "Claim type",
+    "return_fit": "Expected return",
+}
+
+
 def _num(value, default=0.0):
     try:
         return float(value)

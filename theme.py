@@ -128,7 +128,7 @@ def avatar_uri(full_name):
 # ---------------- plotly template ----------------
 def _register_template():
     t = go.layout.Template()
-    axis = dict(gridcolor="#E8EEF0", zeroline=False, showline=True, linecolor="#D5DEE1",
+    axis = dict(automargin=True, gridcolor="#E8EEF0", zeroline=False, showline=True, linecolor="#D5DEE1",
                 ticks="outside", tickcolor="#D5DEE1", tickfont=dict(color="#4A6169", size=11), title=dict(font=dict(size=11, color="#4A6169")))
     t.layout = go.Layout(
         paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="#FFFFFF",
@@ -448,7 +448,7 @@ def topbar(name, role, claims=None, funders=None):
     with st.container(border=True):
         c1, c2 = st.columns([4, 1.6], gap="small")
         with c1:
-            q = st.text_input("Search", placeholder="🔍  Search claims, claimants, funders, claim types…",
+            q = st.text_input("Search", placeholder="🔍  Search claims by ID, name or type…",
                               key="lf_search", label_visibility="collapsed")
         with c2:
             st.markdown(f'<div class="lf-me" style="justify-content:flex-end">🔔{img}<div><b>{_e(name)}</b>'
@@ -470,16 +470,16 @@ def topbar(name, role, claims=None, funders=None):
                 df = pd.DataFrame(hits)
                 st.dataframe(df[[k for k in keep if k in df.columns]].head(10), hide_index=True,
                              use_container_width=True)
-                st.caption("Open Risk Assessment in the sidebar and choose the claim ID to see its full score.")
+                st.caption("Open Claim Analysis in the sidebar and choose the claim to see everything about it.")
         if funders:
             fh = [f for f in funders if q in " ".join(str(v) for v in f.values()).lower()]
             if fh:
                 shown = True
-                st.markdown(f"**Funders ({len(fh)})**")
+                st.markdown(f"**Investors ({len(fh)})**")
                 fdf = pd.DataFrame(fh)
                 st.dataframe(fdf.iloc[:, :6].head(10), hide_index=True, use_container_width=True)
         if not shown:
-            st.info("No matching claims or funders.")
+            st.info("No matching claims or investors.")
 
 
 def login_css():
@@ -547,7 +547,7 @@ def login_left():
   <div class="feats">
     <div class="f"><div class="ic">📊</div><b>LFRS Score</b><p>Explainable 0 to 100 risk score for every claim</p></div>
     <div class="f"><div class="ic">🎲</div><b>Monte Carlo</b><p>Funder return and loss probability simulated</p></div>
-    <div class="f"><div class="ic">🤝</div><b>Funder Match</b><p>Claims matched to the right funders</p></div>
+    <div class="f"><div class="ic">🤝</div><b>Investor Match</b><p>Claims matched to the right investors</p></div>
   </div>
   <div class="foot">© 2026 LitFund Pakistan · MS FinTech research prototype</div>
 </div>""", unsafe_allow_html=True)
@@ -559,5 +559,5 @@ def login_intro():
 
 
 def login_roles():
-    st.markdown('<div class="lf-roles">Secure access for<br><span>Claimant</span><span>Lawyer</span>'
-                '<span>Funder</span><span>Admin</span></div>', unsafe_allow_html=True)
+    st.markdown('<div class="lf-roles">Secure access for<br><span>Investment Seeker</span><span>Investor</span>'
+                '<span>Law Firm</span></div>', unsafe_allow_html=True)

@@ -1,6 +1,9 @@
 """Redacted Investment Summary: investor-safe view of a claim (no names, no documents)."""
 import streamlit as st
+
+import config as cfg
 import theme
+import ui
 
 
 def _lvl_from_score(x, hi=7, mid=4):
@@ -55,14 +58,13 @@ def render(claims):
     theme.banner("Redacted Investment Summary",
                  "Investor-safe view: no names, no private documents")
     if not claims:
-        st.info("No claims yet. Submit a claim first.")
+        st.info("No claims yet.")
         return
 
     st.caption("Claimant and defendant names and all documents are hidden. "
                "Investors see only this summary card.")
-    ids = [dict(c)["claim_id"] for c in claims]
-    pick = st.selectbox("Select claim", ids)
-    claim = next(c for c in claims if dict(c)["claim_id"] == pick)
+    claim = ui.pick_claim(claims, "redacted")
+    pick = claim["claim_id"]
     data = _summary(claim)
 
     with st.container(border=True):
@@ -78,9 +80,10 @@ def render(claims):
     with st.container(border=True):
         theme.panel_title("Access Control (who sees what)")
         st.table({
-            "Role": ["Investor / Funder", "Independent legal reviewer", "Lawyer", "Admin"],
-            "Can see": ["Summary card only", "Full legal file (on approval)",
-                        "Full case", "All records"],
+            "Role": ["Investor", "Investor with full access", "Investment Seeker", cfg.ROLE_FIRM],
+            "Can see": ["Approved claims without names or documents",
+                        "Names and the documents shared by the law firm",
+                        "Only their own claims", "All records"],
         })
 
     text = "\n".join(f"{k}: {v}" for k, v in data.items())

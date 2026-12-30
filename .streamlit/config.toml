@@ -5,3 +5,7 @@ backgroundColor = "#F3F7F7"
 secondaryBackgroundColor = "#FFFFFF"
 textColor = "#12303A"
 font = "sans serif"
+
+[server]
+# largest upload in MB (same limit as MAX_UPLOAD_MB in config.py)
+maxUploadSize = 10

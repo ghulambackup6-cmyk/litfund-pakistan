@@ -57,7 +57,6 @@ def render(claims=None):
         y = (df["outcome"] == "Won").to_numpy()
         auc = _auc(df["lfrs_score"].to_numpy(), y)
         hi = df[df["lfrs_score"] >= 65]
-        lo = df[df["lfrs_score"] < 50]
         c1, c2, c3, c4 = st.columns(4)
         c1.metric("Cases", len(df))
         c2.metric("Overall win rate", f"{y.mean()*100:.0f}%")
@@ -114,6 +113,6 @@ def render(claims=None):
                     "Legal merits (25%) and evidence (15%) are the top weights; claim economics 15%",
                     "Duration input and Monte Carlo cover up to 120 months",
                     "Cost-risk factor and Monte Carlo cost assumptions",
-                    "Funder share slider (default 25%)",
+                    "Investor share slider (default 30% of the money left after the capital is repaid)",
                     "Regulatory checklist note (expert opinion, not legal advice)"]}))
         st.caption("More experts and the AHP survey are needed before weights are treated as validated.")

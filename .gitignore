@@ -1,0 +1,13 @@
+# local data: accounts, KYC records, uploaded documents (never commit)
+data/
+*.db
+*.db-journal
+user_profiles.json
+.streamlit/secrets.toml
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/

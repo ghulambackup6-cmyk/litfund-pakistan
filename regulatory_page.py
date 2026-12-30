@@ -1,6 +1,10 @@
-import streamlit as st
+"""Regulatory checklist for Pakistan, saved for each claim."""
 import pandas as pd
+import streamlit as st
+
+import database as db
 import theme
+import ui
 
 ITEMS = [
     ("Legal Status", "Litigation funding legality",
@@ -33,48 +37,45 @@ ITEMS = [
 ]
 
 
-def render():
+def render(user, claims):
     theme.banner("Regulatory Checklist",
                  "Pakistan-specific legal and compliance review before funding")
-
-    done = 0
-    for i, (_, _, _) in enumerate(ITEMS):
-        if st.session_state.get(f"reg_{i}", False):
-            done += 1
-    pct = done / len(ITEMS)
+    if not claims:
+        st.info("No claims yet.")
+        return
+    claim = ui.pick_claim(claims, "reg")
+    cid = claim["claim_id"]
+    saved = db.get_reg_checks(cid)
+    pct = len(saved) / len(ITEMS)
 
     a, b, c = st.columns(3)
     with a:
-        theme.pill("✅", f"{done}/{len(ITEMS)}", "Items reviewed")
+        theme.pill("✅", f"{len(saved)}/{len(ITEMS)}", "Items reviewed")
     with b:
         theme.pill("📊", f"{pct*100:.0f}%", "Completion")
     with c:
-        status = "Ready for counsel review" if pct == 1 else "In progress"
-        theme.pill("🛡️", status, "Status")
-
+        theme.pill("🛡️", "Complete" if pct == 1 else "In progress", "Status")
     st.progress(pct)
 
-    categories = []
-    for cat, _, _ in ITEMS:
-        if cat not in categories:
-            categories.append(cat)
-
-    rows = []
-    for cat in categories:
+    for cat in dict.fromkeys(c for c, _, _ in ITEMS):
         with st.container(border=True):
             theme.panel_title(cat)
-            for i, (c_, title, detail) in enumerate(ITEMS):
+            for c_, title, detail in ITEMS:
                 if c_ != cat:
                     continue
-                checked = st.checkbox(title, key=f"reg_{i}")
-                st.caption(detail)
+                checked = st.checkbox(title, value=title in saved, key=f"reg_{cid}_{title}")
+                if checked != (title in saved):
+                    db.set_reg_check(cid, title, checked, user["username"])
+                    db.audit(user, "Checklist item " + ("reviewed" if checked else "reopened"), cid, title)
+                    st.rerun()
+                st.caption(detail + (f" Reviewed by {saved[title]['checked_by']} on "
+                                     f"{ui.day(saved[title]['checked_at'])}." if title in saved else ""))
 
-    for i, (cat, title, _) in enumerate(ITEMS):
-        rows.append({"Category": cat, "Item": title,
-                     "Reviewed": "Yes" if st.session_state.get(f"reg_{i}", False) else "No"})
+    rows = [{"Claim": cid, "Category": cat, "Item": title, "Reviewed": "Yes" if title in saved else "No"}
+            for cat, title, _ in ITEMS]
     st.download_button("Download checklist status (CSV)",
                        pd.DataFrame(rows).to_csv(index=False).encode("utf-8"),
-                       file_name="regulatory_checklist.csv", mime="text/csv")
+                       file_name=f"{cid}_regulatory_checklist.csv", mime="text/csv")
 
     st.warning("Decision-support only. This checklist is not legal advice. Statutes and regulator rules change; "
                "verify each item with a qualified Pakistani lawyer before launching or funding any claim.")

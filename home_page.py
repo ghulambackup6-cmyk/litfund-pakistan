@@ -6,6 +6,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+import config as cfg
 import monte_carlo as mc
 import theme
 
@@ -34,20 +35,7 @@ def _base(fig, height, xt="", yt=""):
 @st.cache_data(show_spinner=False)
 def _portfolio_sim(rows, share, n=N_SIMS, seed=42):
     """Simulate every claim independently and add the outcomes up (portfolio net profit, PKR)."""
-    total = np.zeros(n)
-    funding = 0.0
-    for i, (cv, fund, p, dur, solv) in enumerate(rows):
-        sim = mc.run_simulation(cv, fund, p, dur, solv, share, n=n, seed=seed + i)
-        total += sim["net"]
-        funding += fund
-    var95 = float(np.percentile(total, 5))
-    tail = total[total <= var95]
-    return {
-        "net": total, "funding": funding,
-        "mean": float(total.mean()), "prob_loss": float((total < 0).mean()),
-        "var95": var95, "cvar95": float(tail.mean()) if tail.size else var95,
-        "roi": float(total.mean() / funding) if funding else 0.0,
-    }
+    return mc.simulate_portfolio(rows, share, n=n, seed=seed)
 
 
 def greeting(hour=None):
@@ -67,13 +55,16 @@ def greeting(hour=None):
     return "Hello", "🌙"
 
 
-def render(claims, funders, user_name="there"):
+def render(claims, funders, user_name="there", after_banner=None):
     first = str(user_name).split()[0] if user_name else "there"
     hello, icon = greeting()
     theme.banner(f"{hello}, {first} {icon}", "Fund claims. Manage risk. Build a stronger Pakistan.")
 
+    if after_banner:
+        after_banner()
+
     if not claims:
-        st.info("No claims yet. Go to **Submit Claim**, or save Cases A, B, C in **Case Simulation**.")
+        st.info("No claims yet. They appear here when an Investment Seeker submits one.")
         return
 
     df = pd.DataFrame(claims)
@@ -111,7 +102,7 @@ def render(claims, funders, user_name="there"):
                 hi = lo + 1.0
             rng = st.slider("Claim value (PKR M)", lo, hi, (lo, hi), key="hp_value")
         with f4:
-            share = st.slider("Funder share (%)", 5, 70, 30, key="hp_share")
+            share = st.slider("Investor share (%)", 5, 70, cfg.DEFAULT_FUNDER_SHARE, key="hp_share")
 
     d = df[df["type"].isin(sel_types) & df["band"].isin(sel_bands)
            & (df["cv"] / 1e6 >= rng[0] - 1e-9) & (df["cv"] / 1e6 <= rng[1] + 1e-9)].copy()
@@ -144,7 +135,7 @@ def render(claims, funders, user_name="there"):
     ps = _portfolio_sim(rows, share / 100.0)
     with st.container(border=True):
         theme.panel_header("Portfolio simulation (Monte Carlo)",
-                           f"{N_SIMS:,} runs · funder share {share}% · claims independent")
+                           f"{N_SIMS:,} runs · investor share {share}% · claims independent")
         m1, m2 = st.columns([1, 1.7], gap="small")
         with m1:
             a, b = st.columns(2, gap="small")
@@ -219,7 +210,7 @@ def render(claims, funders, user_name="there"):
                 alerts.append(("red", "Portfolio loss risk",
                                f"{ps['prob_loss']*100:.0f}% chance the portfolio loses money in simulation."))
             if not funders:
-                alerts.append(("blue", "No funders registered", "Add a funder to enable matching."))
+                alerts.append(("blue", "No investors registered", "Matching starts when an investor saves preferences."))
             if not alerts:
                 alerts.append(("green", "No alerts", "Portfolio looks healthy under the current filters."))
             for lvl, t, x in alerts:
@@ -270,7 +261,7 @@ def render(claims, funders, user_name="there"):
             theme.panel_header("Recent claims", f"last {min(5, n)}")
             cols = [c for c in ["claim_id", "claimant_name", "claim_type", "claim_value",
                                 "lfrs_score", "status"] if c in d.columns]
-            st.dataframe(d.tail(5).iloc[::-1][cols], hide_index=True, use_container_width=True, height=215)
+            st.dataframe(d.head(5)[cols], hide_index=True, use_container_width=True, height=215)
     with b2:
         with st.container(border=True):
             theme.panel_header("Assessment summary")

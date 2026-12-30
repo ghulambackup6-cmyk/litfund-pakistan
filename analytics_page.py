@@ -69,11 +69,12 @@ def _build(claims, calc_fn):
     return pd.DataFrame(rows)
 
 
-def render(claims, calc_fn, weights):
-    theme.banner("Analytics Dashboard", "Explanation, distribution and relationships across the claim portfolio",
-                 quote=False)
+def render(claims, calc_fn, weights, banner=True):
+    if banner:
+        theme.banner("Analytics Dashboard", "Explanation, distribution and relationships across the claim portfolio",
+                     quote=False)
     if not claims:
-        st.info("No claims yet. Submit a claim or save the Case Simulation cases first.")
+        st.info("No claims yet.")
         return
 
     df = _build(claims, calc_fn)
